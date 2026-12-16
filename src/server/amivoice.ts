@@ -84,18 +84,23 @@ function buildDParam(
 /**
  * Analyze 16-bit PCM WAV buffer directly for acoustic energy, dynamic range, and pause ratio.
  */
-function analyzeWavAcoustics(wavBuffer: Buffer): {
+function analyzeWavAcoustics(wavBytes: Uint8Array): {
   rmsEnergy: number;
   dynamicRange: number;
   silenceRatio: number;
   durationSec: number;
 } {
   const headerSize = 44;
-  if (wavBuffer.byteLength <= headerSize + 320) {
+  if (wavBytes.byteLength <= headerSize + 320) {
     return { rmsEnergy: 50, dynamicRange: 40, silenceRatio: 0.2, durationSec: 1 };
   }
-  const sampleCount = Math.floor((wavBuffer.byteLength - headerSize) / 2);
-  const sampleRate = wavBuffer.readUInt32LE(24) || 16000;
+  const view = new DataView(
+    wavBytes.buffer,
+    wavBytes.byteOffset,
+    wavBytes.byteLength,
+  );
+  const sampleCount = Math.floor((wavBytes.byteLength - headerSize) / 2);
+  const sampleRate = view.getUint32(24, true) || 16000;
   const durationSec = Math.max(0.5, Math.round((sampleCount / sampleRate) * 10) / 10);
 
   const frameSize = Math.max(160, Math.floor(sampleRate * 0.05)); // 50ms frames
@@ -105,7 +110,7 @@ function analyzeWavAcoustics(wavBuffer: Buffer): {
   for (let i = 0; i + frameSize <= sampleCount; i += frameSize) {
     let sumSq = 0;
     for (let j = 0; j < frameSize; j++) {
-      const s = wavBuffer.readInt16LE(headerSize + (i + j) * 2) / 32768;
+      const s = view.getInt16(headerSize + (i + j) * 2, true) / 32768;
       sumSq += s * s;
     }
     const rms = Math.sqrt(sumSq / frameSize);
@@ -246,7 +251,7 @@ function extractFillersAndCleanText(rawText: string): {
 
 function buildVoiceFromResponse(params: {
   data: AmiVoiceResponse;
-  audioBuffer: Buffer;
+  audioBuffer: Uint8Array;
   latencyMs: number;
   sessionId?: string;
 }): { transcript: string; voice: VoiceMetrics } {
@@ -373,7 +378,7 @@ function buildVoiceFromResponse(params: {
 }
 
 async function recognizeSync(params: {
-  audioBuffer: Buffer;
+  audioBuffer: Uint8Array;
   filename: string;
   mimeType: string;
   apiKey: string;
@@ -405,7 +410,7 @@ async function recognizeSync(params: {
 }
 
 export async function recognizeAndAnalyzeWithAmiVoice(params: {
-  audioBuffer: Buffer;
+  audioBuffer: Uint8Array;
   filename: string;
   mimeType: string;
   apiKey: string;

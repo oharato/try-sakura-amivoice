@@ -5,16 +5,15 @@ import {
   type TurnHistoryItem,
   type VoiceMetrics,
 } from "../shared/types.js";
+import { computeRank, ResultModal } from "./components/ResultModal.js";
+import { VoiceRadarSvg } from "./components/VoiceRadarSvg.js";
+import type { CaseVisualMeta, SimPreset, TurnAudioClip } from "./constants.js";
 
-export interface TurnAudioClip {
-  url: string;
-  peaks: number[];
-  durationSec: number;
-}
+export type { TurnAudioClip };
 
 interface ChatPlayViewProps {
   scenario: Scenario;
-  caseMeta: { shortTitle: string; shortTag: string; image: string; caseNo: string };
+  caseMeta: CaseVisualMeta;
   turn: number;
   trust: number;
   alert: number;
@@ -31,40 +30,20 @@ interface ChatPlayViewProps {
   turnAudioMap: Record<number, TurnAudioClip>;
   playingTurn: number | null;
   textOverride: string;
-  simPreset: "calm" | "nervous" | "aggressive";
+  simPreset: SimPreset;
   screenFx: "none" | "good" | "bad";
   showResultModal: boolean;
   chatEndRef: RefObject<HTMLDivElement | null>;
   onToggleRecord: () => void;
   onTogglePlayAudio: (turnNum: number) => void;
   onTextOverrideChange: (v: string) => void;
-  onSimPresetChange: (v: "calm" | "nervous" | "aggressive") => void;
+  onSimPresetChange: (v: SimPreset) => void;
   onSubmitText: () => void;
   onCloseResultModal: () => void;
   onOpenResultModal: () => void;
   onRestart: () => void;
   onBack: () => void;
   onExportJson: () => void;
-}
-
-function computeRank(
-  verdict: "continue" | "victory" | "defeat",
-  trust: number,
-  alert: number,
-  history: TurnHistoryItem[],
-): string {
-  if (verdict === "defeat") return "F";
-  const avgTremor =
-    history.length > 0
-      ? history.reduce((a, h) => a + h.voice.tremor, 0) / history.length
-      : 40;
-  const totalFillers = history.reduce((a, h) => a + h.voice.fillerCount, 0);
-  if (trust >= 90 && alert <= 35 && avgTremor <= 35 && totalFillers <= 2) {
-    return "S";
-  }
-  if (trust >= 80 && alert <= 50) return "A";
-  if (trust >= 75) return "B";
-  return "C";
 }
 
 function getOpponentMood(
@@ -86,58 +65,6 @@ function getOpponentMood(
     return { label: "態度: 警戒・追及中", kind: "warn" };
   }
   return { label: "態度: 慎重・検証中", kind: "neutral" };
-}
-
-function VoiceRadarSvg({ voice }: { voice: VoiceMetrics | null }) {
-  const cx = 44;
-  const cy = 44;
-  const maxR = 32;
-  const p = (voice?.power ?? 50) / 100;
-  const c = (voice?.composure ?? 50) / 100;
-  const t = (voice?.tremor ?? 25) / 100;
-  const v = (voice?.volatility ?? 35) / 100;
-
-  // Top: power, Right: composure, Bottom: tremor, Left: volatility
-  const pts = [
-    `${cx},${cy - maxR * p}`,
-    `${cx + maxR * c},${cy}`,
-    `${cx},${cy + maxR * t}`,
-    `${cx - maxR * v},${cy}`,
-  ].join(" ");
-
-  return (
-    <svg className="voice-radar-svg" viewBox="0 0 88 88" aria-label="声のレーダーチャート">
-      {[1, 0.65, 0.35].map((scale) => (
-        <polygon
-          key={scale}
-          points={`${cx},${cy - maxR * scale} ${cx + maxR * scale},${cy} ${cx},${cy + maxR * scale} ${cx - maxR * scale},${cy}`}
-          fill="none"
-          stroke="#253342"
-          strokeWidth="1"
-        />
-      ))}
-      <line x1={cx} y1={cy - maxR} x2={cx} y2={cy + maxR} stroke="#1f2b37" strokeWidth="1" />
-      <line x1={cx - maxR} y1={cy} x2={cx + maxR} y2={cy} stroke="#1f2b37" strokeWidth="1" />
-      <polygon
-        points={pts}
-        fill="rgba(93, 166, 184, 0.24)"
-        stroke="#d4952a"
-        strokeWidth="1.6"
-      />
-      <text x={cx} y="9" textAnchor="middle" fill="#8896a5" fontSize="8">
-        気迫
-      </text>
-      <text x="84" y={cy + 3} textAnchor="end" fill="#8896a5" fontSize="8">
-        冷静
-      </text>
-      <text x={cx} y="85" textAnchor="middle" fill="#8896a5" fontSize="8">
-        動揺
-      </text>
-      <text x="4" y={cy + 3} textAnchor="start" fill="#8896a5" fontSize="8">
-        変動
-      </text>
-    </svg>
-  );
 }
 
 export function ChatPlayView(props: ChatPlayViewProps) {
@@ -690,89 +617,20 @@ export function ChatPlayView(props: ChatPlayViewProps) {
 
       {/* Fullscreen Result Modal on Session End */}
       {verdict !== "continue" && showResultModal && (
-        <div
-          className="result-modal-backdrop"
-          onClick={props.onCloseResultModal}
-        >
-          <div
-            className={`result-modal ${verdict}`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="result-header-row">
-              <div>
-                <div className="result-stamp">
-                  {verdict === "victory"
-                    ? "VERDICT : CLEAR // 交渉成立"
-                    : "VERDICT : FAILED // 交渉決裂"}
-                </div>
-                <h2 className="result-main-title">{endingTitle}</h2>
-              </div>
-              <div className="result-rank-badge">
-                <span className="result-rank-label">RANK</span>
-                <span className="result-rank-letter">{rank}</span>
-              </div>
-            </div>
-
-            <p className="result-summary">{endingSummary}</p>
-
-            <div className="result-stats-grid">
-              <div className="result-stat-card">
-                <div className="result-stat-label">最終信用度</div>
-                <div className="result-stat-value" style={{ color: "#7cd4a6" }}>
-                  {trust}%
-                </div>
-              </div>
-              <div className="result-stat-card">
-                <div className="result-stat-label">最終警戒度</div>
-                <div className="result-stat-value" style={{ color: "#f08b8b" }}>
-                  {alert}%
-                </div>
-              </div>
-              <div className="result-stat-card">
-                <div className="result-stat-label">平均冷静度</div>
-                <div className="result-stat-value" style={{ color: "#8bd0e2" }}>
-                  {avgComposure}
-                </div>
-              </div>
-              <div className="result-stat-card">
-                <div className="result-stat-label">言い淀み合計</div>
-                <div className="result-stat-value">{totalFillers}回</div>
-              </div>
-            </div>
-
-            <div className="result-modal-actions">
-              <button
-                type="button"
-                className="ctrl-btn"
-                onClick={props.onCloseResultModal}
-              >
-                会話ログを確認する
-              </button>
-              <button
-                type="button"
-                className="ctrl-btn"
-                onClick={props.onExportJson}
-              >
-                検証ログJSON保存
-              </button>
-              <button
-                type="button"
-                className="ctrl-btn"
-                onClick={props.onBack}
-              >
-                別の案件を選ぶ
-              </button>
-              <button
-                type="button"
-                className="ctrl-btn primary"
-                style={{ width: "auto" }}
-                onClick={props.onRestart}
-              >
-                もう一度挑戦する
-              </button>
-            </div>
-          </div>
-        </div>
+        <ResultModal
+          verdict={verdict}
+          rank={rank}
+          endingTitle={endingTitle}
+          endingSummary={endingSummary}
+          trust={trust}
+          alert={alert}
+          avgComposure={avgComposure}
+          totalFillers={totalFillers}
+          onClose={props.onCloseResultModal}
+          onExportJson={props.onExportJson}
+          onBack={props.onBack}
+          onRestart={props.onRestart}
+        />
       )}
     </main>
   );

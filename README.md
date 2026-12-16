@@ -60,6 +60,67 @@ pnpm run start
 pnpm run test:api
 ```
 
+## Cloudflare Workers デプロイ（`cf` CLI + `cloudflare.config.ts`）
+
+公開デモ: `https://voice-verdict.oharato.workers.dev`
+
+`wrangler.jsonc` を使わず、`cf` CLI v1 + `@cloudflare/vite-plugin` 2.0 + 型付き [`cloudflare.config.ts`](file:///home/oharato/workspace/try-sakura-amivoice/cloudflare.config.ts) でフロントエンド（React SPA）と Hono API Worker を一括デプロイしています。
+
+```bash
+# 初回ログイン（ブラウザ OAuth デバイス認証）
+cf auth login --no-browser
+
+# ビルド検証
+cf build
+
+# シークレット（AMIVOICE_KEY / SAKURA_AI_KEY）を .env から安全にアップロードしつつデプロイ
+# ※ USAGE_KV (Cloudflare KV) も初回デプロイ時に自動プロビジョニングされます
+cf deploy --secrets-file .env
+```
+
+### 公開デモ向け 無料枠保護（3層ガード）
+
+AmiVoice API（月60分無料）および さくらのAI Engine（月3,000 req 無料）の無料枠を急激に消費されないよう、[`src/server/rate-limit.ts`](file:///home/oharato/workspace/try-sakura-amivoice/src/server/rate-limit.ts) と [`src/server/app.ts`](file:///home/oharato/workspace/try-sakura-amivoice/src/server/app.ts) で以下を強制しています（Cloudflare KV `USAGE_KV` に永続化、JST 0時リセット）：
+
+1. **IP別 1日上限**: 1 IP あたり **12ターン / 日**（約3ゲーム分、IPはSHA-256ハッシュ保存）→ 超過時は HTTP `429`
+2. **全体 日次・月次ハード上限**:
+   - さくらのAI Engine: **80 req / 日**、月間ハード上限 **2,500 req**（無料枠 3,000 req の手前で停止）
+   - AmiVoice API: **300秒（5分）/ 日**、月間ハード上限 **3,000秒（50分）**（無料枠 60分の手前で停止。超過後もテキスト直接入力モードは体験可能）
+3. **音声サイズ・Same-Origin・任意パスコード保護**:
+   - 1発話の音声サイズ上限 **800KB（約25秒）** → 超過時は HTTP `413`
+   - `POST /api/turn` は `Origin` / `Referer` の同一オリジン検証を実施（外部からのスクリプト直叩きは HTTP `403`）
+   - シークレット `DEMO_PASSCODE` を設定した場合のみ `X-Demo-Passcode` ヘッダーによる限定公開に対応
+
+## ディレクトリ構成（`src/`）
+
+```text
+src/
+├── worker.ts                    # Cloudflare Workers エントリポイント
+├── shared/
+│   ├── types.ts                 # 共通型定義（ESAS 20軸ラベル含む）
+│   └── scenarios.ts             # SFサスペンス 3シナリオ定義・profileWords
+├── server/
+│   ├── app.ts                   # Node.js / Cloudflare Workers 共通 Hono API ルーター
+│   ├── index.ts                 # ローカル Node.js サーバー起動（HTTP/HTTPS）
+│   ├── amivoice.ts              # AmiVoice Async v2 (ESAS 20軸) / Sync HTTP 解析クライアント
+│   ├── sakura-ai.ts             # さくらのAI Engine クライアント & サーバー側 1d20 ダイス判定
+│   ├── rate-limit.ts            # Cloudflare KV ベースの 3層レート制限・無料枠ハードキャップ
+│   ├── usage.ts                 # ローカル Node.js 向け月間消費量カウンター (.usage.json)
+│   └── logger.ts                # 構造化ログ（Node.js は logs/*.jsonl 出力、Workers は console 出力）
+└── client/
+    ├── App.tsx                  # アプリ全体の状態管理・録音/再生オーケストレーション
+    ├── ChatPlayView.tsx         # 交渉チャット画面（音声波形再生・感情バッジ・台本ガイド）
+    ├── api.ts                   # フロントエンド API クライアント
+    ├── constants.ts             # 画面定数・メタデータ・型定義
+    ├── audio.ts                 # 16kHz 16-bit mono PCM WAV エンコーダ & 波形ピーク抽出
+    ├── sound.ts                 # Web Audio API 動的BGM（自動ダッキング）& 効果音エンジン
+    └── components/
+        ├── LandingView.tsx      # トップ画面（レーダーUI & 3案件カード）
+        ├── SysFooter.tsx        # 無料枠カウンター & モデル/ASRパイプライン切替フッター
+        ├── VoiceRadarSvg.tsx    # 4軸ボイスレーダーチャート SVG
+        └── ResultModal.tsx      # 最終リザルトモーダル & ランク判定 (S〜F)
+```
+
 ## ドキュメント
 
 - [docs/design.md](file:///home/oharato/workspace/try-sakura-amivoice/docs/design.md): アーキテクチャ、音声解析ロジック、トラブルシューティング知見、Zenn 2記事同時応募の構成案

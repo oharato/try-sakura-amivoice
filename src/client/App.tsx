@@ -2,50 +2,22 @@ import { useEffect, useRef, useState } from "react";
 import type {
   Scenario,
   TurnHistoryItem,
-  TurnResponse,
-  UsageSummary,
   VoiceMetrics,
 } from "../shared/types.js";
+import { fetchInitialAppData, postTurn } from "./api.js";
 import { type MicRecorder, startMicRecording } from "./audio.js";
 import { ChatPlayView } from "./ChatPlayView.js";
+import { LandingView } from "./components/LandingView.js";
+import { SysFooter } from "./components/SysFooter.js";
+import {
+  CASE_VISUAL_META,
+  type AmiVoiceMode,
+  type HealthState,
+  type ModelOption,
+  type SimPreset,
+  type TurnAudioClip,
+} from "./constants.js";
 import { soundEngine } from "./sound.js";
-
-interface HealthState {
-  ok: boolean;
-  hasAmiVoiceKey: boolean;
-  hasSakuraAiKey: boolean;
-  sakuraRequestCount: number;
-  usage?: UsageSummary;
-}
-
-interface ModelOption {
-  id: string;
-  label: string;
-}
-
-const CASE_VISUAL_META: Record<
-  string,
-  { shortTitle: string; shortTag: string; image: string; caseNo: string }
-> = {
-  "ai-court": {
-    shortTitle: "AI最高裁 THEMIS-9",
-    shortTag: "無罪弁明 ・ 全4発言",
-    image: "/images/ai-court.jpg",
-    caseNo: "CASE 01",
-  },
-  "orbital-checkpoint": {
-    shortTitle: "第7軌道港 検問突破",
-    shortTag: "保安検問 ・ 全3発言",
-    image: "/images/orbital-checkpoint.jpg",
-    caseNo: "CASE 02",
-  },
-  "prometheus-hostage": {
-    shortTitle: "暴走AI プロメテウス交渉",
-    shortTag: "人質解放 ・ 全4交信",
-    image: "/images/prometheus-hostage.jpg",
-    caseNo: "CASE 03",
-  },
-};
 
 export function App() {
   const [health, setHealth] = useState<HealthState | null>(null);
@@ -53,9 +25,8 @@ export function App() {
   const [models, setModels] = useState<ModelOption[]>([]);
   const [selectedModel, setSelectedModel] = useState("gpt-oss-120b");
   const [useProfileWords, setUseProfileWords] = useState(true);
-  const [amivoiceMode, setAmivoiceMode] = useState<"sync" | "async-sentiment">(
-    "async-sentiment",
-  );
+  const [amivoiceMode, setAmivoiceMode] =
+    useState<AmiVoiceMode>("async-sentiment");
 
   const [activeScenario, setActiveScenario] = useState<Scenario | null>(null);
   const [turn, setTurn] = useState(1);
@@ -76,13 +47,11 @@ export function App() {
   const [error, setError] = useState<string | null>(null);
 
   const [textOverride, setTextOverride] = useState("");
-  const [simPreset, setSimPreset] = useState<"calm" | "nervous" | "aggressive">(
-    "calm",
-  );
+  const [simPreset, setSimPreset] = useState<SimPreset>("calm");
 
   // In-memory recorded audio clips per turn (cleared on reload / scenario reset)
   const [turnAudioMap, setTurnAudioMap] = useState<
-    Record<number, { url: string; peaks: number[]; durationSec: number }>
+    Record<number, TurnAudioClip>
   >({});
   const [playingTurn, setPlayingTurn] = useState<number | null>(null);
   const [bgmOn, setBgmOn] = useState(false);
@@ -159,17 +128,10 @@ export function App() {
   useEffect(() => {
     void (async () => {
       try {
-        const [hRes, sRes, mRes] = await Promise.all([
-          fetch("/api/health"),
-          fetch("/api/scenarios"),
-          fetch("/api/models"),
-        ]);
-        const hJson = (await hRes.json()) as HealthState;
-        const sJson = (await sRes.json()) as { scenarios: Scenario[] };
-        const mJson = (await mRes.json()) as { models: ModelOption[] };
-        setHealth(hJson);
-        setScenarios(sJson.scenarios);
-        setModels(mJson.models);
+        const data = await fetchInitialAppData();
+        setHealth(data.health);
+        setScenarios(data.scenarios);
+        setModels(data.models);
       } catch (e) {
         setError(
           `通信エラー: バックエンド応答なし (${e instanceof Error ? e.message : String(e)})`,
@@ -206,31 +168,19 @@ export function App() {
     setError(null);
 
     try {
-      const form = new FormData();
-      form.append("scenarioId", activeScenario.id);
-      form.append("turn", String(turn));
-      form.append("trust", String(trust));
-      form.append("alert", String(alert));
-      form.append("model", selectedModel);
-      form.append("useProfileWords", String(useProfileWords));
-      form.append("amivoiceMode", amivoiceMode);
-      form.append("history", JSON.stringify(history));
-
-      if (payload.audioBlob) {
-        form.append("audio", payload.audioBlob, `turn-${turn}.wav`);
-      } else if (payload.textOverride) {
-        form.append("textOverride", payload.textOverride);
-        form.append("simulatedPreset", simPreset);
-      }
-
-      const res = await fetch("/api/turn", {
-        method: "POST",
-        body: form,
+      const json = await postTurn({
+        scenarioId: activeScenario.id,
+        turn,
+        trust,
+        alert,
+        model: selectedModel,
+        useProfileWords,
+        amivoiceMode,
+        history,
+        audioBlob: payload.audioBlob,
+        textOverride: payload.textOverride,
+        simulatedPreset: simPreset,
       });
-      const json = (await res.json()) as TurnResponse & { error?: string };
-      if (!res.ok) {
-        throw new Error(json.error ?? `HTTP ${res.status}`);
-      }
 
       if (payload.audioBlob) {
         const clipUrl = URL.createObjectURL(payload.audioBlob);
@@ -271,6 +221,7 @@ export function App() {
             }
           : prev,
       );
+
       if (json.gm.verdict === "continue") {
         setTurn((t) => t + 1);
         if (json.gm.dice.outcome === "critical") {
@@ -421,203 +372,7 @@ export function App() {
       </header>
 
       {!activeScenario ? (
-        <div className="landing-wrap">
-          <section className="landing-hero">
-            <div className="radar-stage">
-              <div className="radar-side-left">
-                <div>FREQUENCY: 440–3200 Hz</div>
-                <div>RESONANCE: LOCKED</div>
-                <div style={{ color: "var(--steel)" }}>
-                  SAMPLING: 16kHz / PCM
-                </div>
-              </div>
-
-              <svg
-                className="radar-svg"
-                viewBox="0 0 240 240"
-                aria-hidden="true"
-              >
-                <circle
-                  cx="120"
-                  cy="120"
-                  r="104"
-                  fill="none"
-                  stroke="#1f2c38"
-                  strokeWidth="1"
-                />
-                <circle
-                  cx="120"
-                  cy="120"
-                  r="86"
-                  fill="none"
-                  stroke="#5da6b8"
-                  strokeWidth="1.2"
-                  strokeDasharray="6 6"
-                  className="radar-spin-slow"
-                />
-                <circle
-                  cx="120"
-                  cy="120"
-                  r="72"
-                  fill="none"
-                  stroke="#d4952a"
-                  strokeWidth="1.5"
-                  strokeDasharray="18 10 4 10"
-                  opacity="0.85"
-                  className="radar-spin-rev"
-                />
-                <circle
-                  cx="120"
-                  cy="120"
-                  r="52"
-                  fill="rgba(93,166,184,0.06)"
-                  stroke="#5da6b8"
-                  strokeWidth="1.6"
-                />
-                {/* Waveform arc */}
-                <path
-                  d="M44 120 Q60 92 76 120 T108 120 T140 120 T172 120 T196 120"
-                  fill="none"
-                  stroke="#5da6b8"
-                  strokeWidth="1.4"
-                  opacity="0.55"
-                />
-                {/* Center microphone icon */}
-                <rect
-                  x="111"
-                  y="96"
-                  width="18"
-                  height="30"
-                  rx="9"
-                  fill="none"
-                  stroke="#79d2e6"
-                  strokeWidth="2.4"
-                />
-                <path
-                  d="M101 118 A19 19 0 0 0 139 118"
-                  fill="none"
-                  stroke="#79d2e6"
-                  strokeWidth="2.4"
-                  strokeLinecap="round"
-                />
-                <line
-                  x1="120"
-                  y1="137"
-                  x2="120"
-                  y2="148"
-                  stroke="#79d2e6"
-                  strokeWidth="2.4"
-                  strokeLinecap="round"
-                />
-                <line
-                  x1="110"
-                  y1="148"
-                  x2="130"
-                  y2="148"
-                  stroke="#79d2e6"
-                  strokeWidth="2.4"
-                  strokeLinecap="round"
-                />
-              </svg>
-
-              <div className="radar-side-right">
-                <div>
-                  <div className="telemetry-mini-label">
-                    <span>POWER</span>
-                    <strong>82% [PEAK]</strong>
-                  </div>
-                  <div className="seg-bar">
-                    {Array.from({ length: 12 }).map((_, i) => (
-                      <span key={i} className={i < 10 ? "on-cyan" : ""} />
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <div className="telemetry-mini-label">
-                    <span>COMPOSURE</span>
-                    <strong>74% [STABLE]</strong>
-                  </div>
-                  <div className="seg-bar">
-                    {Array.from({ length: 12 }).map((_, i) => (
-                      <span
-                        key={i}
-                        className={i < 7 ? "on-cyan" : i < 9 ? "on-amber" : ""}
-                      />
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <div className="telemetry-mini-label">
-                    <span>TREMOR</span>
-                    <strong>06% [MINIMAL]</strong>
-                  </div>
-                  <div className="seg-bar">
-                    {Array.from({ length: 12 }).map((_, i) => (
-                      <span key={i} className={i < 2 ? "on-amber" : ""} />
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <h1 className="hero-brand-title">VOICE VERDICT</h1>
-            <p className="hero-tagline">
-              声で交渉し、感情まで見抜かれるSFサスペンスTRPG
-            </p>
-
-            <div className="step-flow">
-              <span className="step-pill">1. 案件を選ぶ</span>
-              <span className="step-arrow">-&gt;</span>
-              <span className="step-pill">2. 声で話す</span>
-              <span className="step-arrow">-&gt;</span>
-              <span className="step-pill">3. 声の震えで運命が分岐</span>
-            </div>
-          </section>
-
-          <section className="case-cards-row">
-            {scenarios.map((s) => {
-              const meta = CASE_VISUAL_META[s.id];
-              return (
-                <article
-                  key={s.id}
-                  className="case-visual-card"
-                  onClick={() => startScenario(s)}
-                >
-                  <div className="case-thumb-wrap">
-                    <img
-                      className="case-thumb"
-                      src={meta?.image ?? "/images/ai-court.jpg"}
-                      alt={meta?.shortTitle ?? s.title}
-                    />
-                    <span className="case-thumb-badge">
-                      {meta?.caseNo ?? s.code}
-                    </span>
-                  </div>
-                  <div className="case-card-bar">
-                    <div>
-                      <h2 className="case-card-title">
-                        {meta?.shortTitle ?? s.title}
-                      </h2>
-                      <div className="case-card-meta">
-                        {meta?.shortTag ?? s.subtitle}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="case-start-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        startScenario(s);
-                      }}
-                    >
-                      開始
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </section>
-        </div>
+        <LandingView scenarios={scenarios} onStartScenario={startScenario} />
       ) : (
         <ChatPlayView
           scenario={activeScenario}
@@ -667,88 +422,16 @@ export function App() {
         />
       )}
 
-      {/* Discreet system diagnostics & contest evaluation controls */}
-      <footer className="sys-footer">
-        <details>
-          <summary
-            style={{
-              cursor: "pointer",
-              display: "flex",
-              flexWrap: "wrap",
-              justifyContent: "space-between",
-              gap: 12,
-              listStyle: "none",
-            }}
-          >
-            <span>SYS-DIAGNOSTICS // ENGINE &amp; ASR CONFIG (クリックで展開)</span>
-            <span>
-              SAKURA無料枠(本アプリ計測):{" "}
-              <strong style={{ color: "#bce6f2" }}>
-                {health?.usage?.sakuraRequests ?? 0} /{" "}
-                {health?.usage?.sakuraQuota ?? 3000} req
-              </strong>{" "}
-              (残目安{" "}
-              {Math.max(
-                0,
-                (health?.usage?.sakuraQuota ?? 3000) -
-                  (health?.usage?.sakuraRequests ?? 0),
-              )}
-              ) ｜ AMIVOICE無料枠(本アプリ計測):{" "}
-              <strong style={{ color: "#f2ca7e" }}>
-                {Math.round(health?.usage?.amivoiceSeconds ?? 0)}s / 60分
-              </strong>{" "}
-              (残目安{" "}
-              {Math.max(
-                0,
-                Math.round(
-                  (((health?.usage?.amivoiceQuotaSeconds ?? 3600) -
-                    (health?.usage?.amivoiceSeconds ?? 0)) /
-                    60) *
-                    10,
-                ) / 10,
-              )}
-              分)
-            </span>
-          </summary>
-          <div className="sys-config-grid">
-            <label className="sys-field">
-              <span>JUDGE MODEL:</span>
-              <select
-                value={selectedModel}
-                onChange={(e) => setSelectedModel(e.target.value)}
-              >
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="sys-field">
-              <span>ASR PIPELINE:</span>
-              <select
-                value={amivoiceMode}
-                onChange={(e) =>
-                  setAmivoiceMode(e.target.value as "sync" | "async-sentiment")
-                }
-              >
-                <option value="sync">SYNC-HTTP + WAV ACOUSTICS (LOW LATENCY)</option>
-                <option value="async-sentiment">ASYNC-HTTP + ESAS 20-AXIS</option>
-              </select>
-            </label>
-
-            <label className="sys-field" style={{ cursor: "pointer" }}>
-              <input
-                type="checkbox"
-                checked={useProfileWords}
-                onChange={(e) => setUseProfileWords(e.target.checked)}
-              />
-              <span>DOMAIN LEXICON (profileWords)</span>
-            </label>
-          </div>
-        </details>
-      </footer>
+      <SysFooter
+        health={health}
+        models={models}
+        selectedModel={selectedModel}
+        amivoiceMode={amivoiceMode}
+        useProfileWords={useProfileWords}
+        onModelChange={setSelectedModel}
+        onAmivoiceModeChange={setAmivoiceMode}
+        onUseProfileWordsChange={setUseProfileWords}
+      />
     </div>
   );
 }
