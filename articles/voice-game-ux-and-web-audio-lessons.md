@@ -220,7 +220,23 @@ export default defineConfig({
 2. **全体 日次・月次ハード上限**: さくら **80 req/日・月2,500 req**、AmiVoice **300秒/日・月3,000秒** で強制停止（AmiVoice 超過後もテキスト入力モードは体験可能）
 3. **サイズ・オリジン・パスコード保護**: 音声上限 **800KB（約25秒）**（HTTP `413`）、`Origin` / `Referer` の同一オリジン検証で cURL 直叩きをブロック（HTTP `403`）、任意シークレット `DEMO_PASSCODE` で限定公開にも切替可能
 
-さらに `observability.logs.persist: true` を有効にしておくことで、Worker が出力する構造化 JSON ログ（`turn.completed` のシナリオ・レイテンシ・勝敗や `turn.rate_limited`）とアクセスログを Cloudflare ダッシュボードや `cf observability tail` からそのまま監視できます。
+さらに `observability.logs.persist: true` を有効にしておくことで、Worker が出力する構造化 JSON ログ（`turn.completed` のシナリオ・レイテンシ・勝敗や `turn.rate_limited`）とアクセスログを Cloudflare ダッシュボード（`Workers & Pages` → 対象 Worker → **Observability / Logs**）や CLI からそのまま監視できます。
+
+```bash
+# リアルタイムにログをストリーム表示
+cf observability tail --worker voice-verdict
+
+# 過去1時間の構造化ログを CLI から検索（Unix タイムスタンプ ms 指定）
+TO=$(date +%s000)
+FROM=$((TO - 3600000))
+cf o11y telemetry query \
+  --query-id recent-events \
+  --view events \
+  --timeframe-from "$FROM" \
+  --timeframe-to "$TO" \
+  --parameters-filters '[{"key":"$metadata.service","operation":"eq","type":"string","value":"voice-verdict"}]' \
+  --limit 20
+```
 
 ---
 

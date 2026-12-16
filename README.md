@@ -96,8 +96,19 @@ AmiVoice API（月60分無料）および さくらのAI Engine（月3,000 req �
 `cloudflare.config.ts` で `observability.logs.persist: true` を有効化しています。
 
 - **ダッシュボード**: `Workers & Pages` → `voice-verdict` → **Observability / Logs** からアクセスログと構造化プレイログ（`turn.completed`, `turn.rate_limited` 等）を検索可能
-- **リアルタイム監視**: `cf observability tail`
-- **過去ログ検索**: `cf o11y telemetry query`
+- **リアルタイム監視**: `cf observability tail --worker voice-verdict`
+- **過去ログ検索**:
+  ```bash
+  TO=$(date +%s000)
+  FROM=$((TO - 3600000))
+  cf o11y telemetry query \
+    --query-id recent-events \
+    --view events \
+    --timeframe-from "$FROM" \
+    --timeframe-to "$TO" \
+    --parameters-filters '[{"key":"$metadata.service","operation":"eq","type":"string","value":"voice-verdict"}]' \
+    --limit 20
+  ```
 - **日次・月次集計**: Cloudflare KV `voice-verdict-usage-kv` の `day:YYYY-MM-DD` / `month:YYYY-MM` キーで確認可能
 
 ## ディレクトリ構成（`src/`）
