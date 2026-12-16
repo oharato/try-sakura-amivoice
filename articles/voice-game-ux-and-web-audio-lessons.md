@@ -175,6 +175,55 @@ published: false
 
 ---
 
+## 6. `cf` CLI + `cloudflare.config.ts` で公開＆無料枠を守る3層ガード
+
+ブラウザのマイク録音（`getUserMedia`）は HTTPS 必須なため、せっかくなので **Cloudflare Workers** に公開デモをデプロイしました（https://voice-verdict.oharato.workers.dev ）。
+
+### `wrangler.jsonc` 不要の最新 `cf` CLI 構成
+
+Cloudflare の統合 CLI **`cf` v1** と **`@cloudflare/vite-plugin` 2.0** を使うことで、`wrangler.jsonc` を一切書かず、型付きの `cloudflare.config.ts` だけでフロントエンド（React SPA）＋ API Worker ＋ KV ＋ Observability を一括管理できました。
+
+```ts
+import { bindings, defineConfig } from "cf/config";
+
+export default defineConfig({
+  worker: {
+    name: "voice-verdict",
+    entrypoint: "./src/worker.ts",
+    compatibilityDate: "2026-12-08",
+    assets: {
+      notFoundHandling: "single-page-application",
+      runWorkerFirst: ["/api/*"],
+    },
+    observability: {
+      enabled: true,
+      logs: { enabled: true, invocationLogs: true, persist: true },
+    },
+    env: {
+      AMIVOICE_KEY: bindings.secret(),
+      SAKURA_AI_KEY: bindings.secret(),
+      USAGE_KV: bindings.kv(),
+    },
+  },
+});
+```
+
+`cf deploy --secrets-file .env` を実行するだけで、`.env` から宣言済みシークレットだけを安全にアップロードし、未作成の `USAGE_KV` も初回デプロイ時に自動プロビジョニングしてくれます。
+
+また、Node.js（ローカル開発）と Cloudflare Workers（本番）でコードが二重管理にならないよう、Hono API ルーターを `src/server/app.ts` のファクトリ関数に集約し、`src/server/index.ts`（Node）と `src/worker.ts`（Workers）はそれぞれ数十行の薄いランタイムアダプタにしました。
+
+### 公開デモで API 無料枠を枯渇させない3層ガード
+
+外部 API の無料枠（AmiVoice 月60分 / さくらのAI Engine 月3,000 req）を一般公開すると、ボットや連打ですぐに枯渇してしまいます。そこで `USAGE_KV`（JST 0時リセット）を使って以下の3層防御を入れました。
+
+1. **IP別 1日上限**: `CF-Connecting-IP` を SHA-256 ハッシュ化して **1日12ターン（約3ゲーム分）** に制限（超過時は HTTP `429`）
+2. **全体 日次・月次ハード上限**: さくら **80 req/日・月2,500 req**、AmiVoice **300秒/日・月3,000秒** で強制停止（AmiVoice 超過後もテキスト入力モードは体験可能）
+3. **サイズ・オリジン・パスコード保護**: 音声上限 **800KB（約25秒）**（HTTP `413`）、`Origin` / `Referer` の同一オリジン検証で cURL 直叩きをブロック（HTTP `403`）、任意シークレット `DEMO_PASSCODE` で限定公開にも切替可能
+
+さらに `observability.logs.persist: true` を有効にしておくことで、Worker が出力する構造化 JSON ログ（`turn.completed` のシナリオ・レイテンシ・勝敗や `turn.rate_limited`）とアクセスログを Cloudflare ダッシュボードや `cf observability tail` からそのまま監視できます。
+
+---
+
 ## まとめ
 
 AI ツールを「コードを書く係」だけでなく、以下のように工程ごとに役割分担させたのが1日での完成に大きく効きました。
@@ -183,5 +232,6 @@ AI ツールを「コードを書く係」だけでなく、以下のように�
 - **UI/ビジュアル設計**: Nano Banana でモックを複数案作って合意してから実装＋背景アート生成
 - **実装＆UX磨き**: Web Audio API の自動ダッキングや毎ターン更新される動的台本ガイドで手触りを改善
 - **品質検証**: `agent-browser` で実画面スクショを撮ってレイアウトと視認性をチェック
+- **公開＆運用**: `cf` CLI + `cloudflare.config.ts` で HTTPS 公開し、Cloudflare KV 3層ガードと Workers Logs で無料枠と挙動を監視
 
-ソースコードは GitHub（https://github.com/oharato/try-sakura-amivoice ）で公開しています。AI と一緒にWebゲームやインタラクティブアプリを作る際の参考になれば幸いです！
+公開デモ（https://voice-verdict.oharato.workers.dev ）およびソースコード（https://github.com/oharato/try-sakura-amivoice ）を公開しています。AI と一緒にWebゲームやインタラクティブアプリを作る際の参考になれば幸いです！

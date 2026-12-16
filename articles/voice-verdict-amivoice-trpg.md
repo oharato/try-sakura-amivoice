@@ -18,6 +18,8 @@ published: true
 - 本記事（**AmiVoice API 視点**）：**感情分析20パラメータ（ESAS / `sentimentAnalysis=True`）のゲームパラメータ変換**・単語登録（`profileWords`）・フィラー検出（`keepFillerToken=1`）・キュー混雑時の同期HTTP自動フォールバック・ブラウザ直接WAVエンコードの実装知見をまとめます。
 - さくらのAI Engine 視点の記事（ゲームマスターの1ターン1リクエストJSON設計・`gpt-oss-120b` の `reasoning` トークン検証など）はこちら：
   - https://zenn.dev/oharato/articles/voice-verdict-sakura-ai-engine
+- 公開デモ（Cloudflare Workers / HTTPS マイク録音対応）：
+  - https://voice-verdict.oharato.workers.dev
 - ソースコード（GitHub）：
   - https://github.com/oharato/try-sakura-amivoice
 
@@ -207,6 +209,8 @@ function buildDParam(
 ローカル開発機（Linux）でサーバーを立て、同LANの別PCから `http://192.168.x.x:3001` でアクセスしてマイクをテストしたところ、`navigator.mediaDevices` が `undefined` になりました。ブラウザの Secure Context 制約により、`localhost` 以外の HTTP 接続ではマイクAPIが無効化されるためです。
 
 Hono（`@hono/node-server`）で SAN 付き自己署名証明書（`.certs/cert.pem`, `.certs/key.pem`）がある場合に自動で HTTPS 起動するように対応し、同LANの別端末からもそのままマイク録音で遊べるようにしました。
+
+さらに公開デモ用には **Cloudflare Workers**（`cf` CLI + `wrangler.jsonc` 不要の `cloudflare.config.ts` + `@cloudflare/vite-plugin` 2.0）へデプロイし、正規 HTTPS のままブラウザで試せるようにしています。無料枠（月60分）が意図せず消費されないよう、Cloudflare KV を使った **1 IP あたり12ターン/日・全体300秒/日・月間3,000秒上限・1発話800KB上限・Same-Origin検証** の保護も組み込んでいます。
 
 ---
 

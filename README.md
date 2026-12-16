@@ -91,6 +91,15 @@ AmiVoice API（月60分無料）および さくらのAI Engine（月3,000 req �
    - `POST /api/turn` は `Origin` / `Referer` の同一オリジン検証を実施（外部からのスクリプト直叩きは HTTP `403`）
    - シークレット `DEMO_PASSCODE` を設定した場合のみ `X-Demo-Passcode` ヘッダーによる限定公開に対応
 
+### アクセスログ・プレイログの確認（Cloudflare Observability）
+
+`cloudflare.config.ts` で `observability.logs.persist: true` を有効化しています。
+
+- **ダッシュボード**: `Workers & Pages` → `voice-verdict` → **Observability / Logs** からアクセスログと構造化プレイログ（`turn.completed`, `turn.rate_limited` 等）を検索可能
+- **リアルタイム監視**: `cf observability tail`
+- **過去ログ検索**: `cf o11y telemetry query`
+- **日次・月次集計**: Cloudflare KV `voice-verdict-usage-kv` の `day:YYYY-MM-DD` / `month:YYYY-MM` キーで確認可能
+
 ## ディレクトリ構成（`src/`）
 
 ```text

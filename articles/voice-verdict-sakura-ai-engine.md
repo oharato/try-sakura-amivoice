@@ -18,6 +18,8 @@ published: true
 - 本記事（**さくらのAI Engine 視点**）：無料3,000枠を意識した **1ターン＝1リクエストの構造化JSON設計**、**`gpt-oss-120b` の `reasoning` トークンで踏んだ罠**、**LLM本文とゲーム状態の数値矛盾をなくした設計**、**AI臭い台詞を消したプロンプト調整** をまとめます。
 - AmiVoice API 視点の記事（ESAS感情20パラメータのゲーム変換・単語登録・フィラー検出・同期HTTPフォールバック設計など）はこちら：
   - https://zenn.dev/oharato/articles/voice-verdict-amivoice-trpg
+- 公開デモ（Cloudflare Workers / HTTPS マイク録音対応）：
+  - https://voice-verdict.oharato.workers.dev
 - ソースコード（GitHub）：
   - https://github.com/oharato/try-sakura-amivoice
 
@@ -180,6 +182,16 @@ const GmOutputSchema = z.object({
 | `llm-jp-3.1-8x13b-instruct4` | 6.2秒 | × スキーマ外 | × 0案 | 応答は最速だが、指定したJSONキーとは別のスキーマを出力してフォールバック。 |
 
 結果として、厳格なJSONスキーマ出力と日本語ロールプレイを両立する用途では **`gpt-oss-120b`**（安定性重視）または **`preview/gemma-4-31B-it`**（硬派な文体重視）の2択が優秀でした。
+
+---
+
+## 公開デモ（Cloudflare Workers）と無料枠保護
+
+ブラウザからすぐ試せるよう、**Cloudflare Workers**（https://voice-verdict.oharato.workers.dev ）にデプロイしています。
+
+- **`cf` CLI + `cloudflare.config.ts` 構成**: `wrangler.jsonc` を使わず、`@cloudflare/vite-plugin` 2.0 と型付き `cloudflare.config.ts` で React フロントエンドと Hono API Worker を一括ビルド・デプロイ（Node.js ローカル実行と API ルーターを `src/server/app.ts` で共通化）。
+- **無料枠を守る3層ガード（Cloudflare KV）**: さくらのAI Engine の月3,000リクエスト枠が公開直後に枯渇しないよう、**IP別 12ターン/日・全体 80 req/日・月間ハード上限 2,500 req・Same-Origin 検証** を Worker 側で強制しています。
+- **Workers Logs（Observability）**: `cloudflare.config.ts` で `observability.logs.persist: true` を有効化し、アクセスログと構造化プレイログ（モデル・レイテンシ・勝敗）を Cloudflare ダッシュボードから確認できるようにしました。
 
 ---
 

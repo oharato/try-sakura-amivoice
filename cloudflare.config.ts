@@ -9,6 +9,14 @@ export default defineConfig({
       notFoundHandling: "single-page-application",
       runWorkerFirst: ["/api/*"],
     },
+    observability: {
+      enabled: true,
+      logs: {
+        enabled: true,
+        invocationLogs: true,
+        persist: true,
+      },
+    },
     env: {
       AMIVOICE_KEY: bindings.secret(),
       SAKURA_AI_KEY: bindings.secret(),
